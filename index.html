@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>新莊高中體育計分系統</title>
+    <style>
+        :root { --primary: #007bff; --success: #28a745; --danger: #dc3545; }
+        body { font-family: "Microsoft JhengHei", sans-serif; background: #f4f7f6; margin: 0; display: flex; justify-content: center; padding: 20px; }
+        #app { width: 850px; background: white; padding: 30px; border-radius: 15px; box-shadow: 0 5px 15px rgba(0,0,0,0.1); text-align: center; position: relative; }
+        .layer { display: none; } .active { display: block; }
+        
+        /* 歷史紀錄按鈕樣式 */
+        .history-btn { position: absolute; top: 10px; right: 10px; padding: 8px 15px; background: #6c757d; color: white; border-radius: 5px; cursor: pointer; border: none; }
+        
+        button { width: 80%; padding: 15px; margin: 8px; font-size: 1.2rem; border-radius: 10px; border: none; cursor: pointer; }
+        .btn-go { background: var(--success); color: white; }
+        
+        /* 計時器樣式 */
+        #timer { font-size: 9rem; font-weight: bold; font-family: 'Courier New', monospace; margin: 20px 0; color: #333; }
+        
+        .student-list { max-height: 400px; overflow-y: auto; border: 1px solid #ddd; margin: 15px 0; border-radius: 8px; }
+        .student-item { padding: 15px; border-bottom: 1px solid #eee; text-align: left; cursor: pointer; }
+        .selected { background: #e7f3ff; border-left: 6px solid var(--primary); font-weight: bold; }
+        
+        /* 彈窗樣式 */
+        #historyModal { display:none; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 80%; height: 70%; background: white; border: 2px solid #333; z-index: 1000; padding: 20px; overflow-y: auto; box-shadow: 0 0 20px rgba(0,0,0,0.5); }
+    </style>
+</head>
+<body>
+
+<div id="app">
+    <button class="history-btn" onclick="showHistory()">📜 歷史紀錄</button>
+
+    <div id="layer1" class="layer active">
+        <h2>🏫 選擇班級 (110-119)</h2>
+        <div id="classList">載入中...</div>
+    </div>
+
+    <div id="layer2" class="layer">
+        <button onclick="location.reload()">🏠 回主選單</button>
+        <h3>👥 選擇兩位學生 (從A4/B4開始)</h3>
+        <div id="studentList" class="student-list"></div>
+        <button id="startBtn" class="btn-go" style="display:none;" onclick="toLayer3()">⏱️ 開始測驗</button>
+    </div>
+
+    <div id="layer3" class="layer">
+        <h2 id="info"></h2>
+        <div id="timer">0'00''00</div>
+        <button onclick="togglePause()" style="background:#ffc107;">⏸️ 暫停</button>
+        <button onclick="endTest()" style="background:var(--danger); color:white;">⏹️ 結束</button>
+    </div>
+
+    <div id="layer4" class="layer">
+        <h2 id="resTitle">測驗完成</h2>
+        <div id="resDetail" style="font-size: 1.8rem; margin: 30px;"></div>
+        <button class="btn-go" onclick="location.reload()">✅ 儲存回傳</button>
+    </div>
+</div>
+
+<div id="historyModal">
+    <h3>📊 歷史紀錄 (依日期分類)</h3>
+    <div id="historyContent" style="text-align: left;">目前尚無紀錄</div>
+    <hr>
+    <button onclick="document.getElementById('historyModal').style.display='none'">關閉</button>
+</div>
+
+<script>
+    const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbymgwDy_aC2nMQspzytimwFeFJKYox5OifdqNlHke7wuzUyHqFmd4HdmBGVBv2IG15y/exec";
+    let curClass = "", sel = [], startTime, inv, isPaused = false, pausedTime = 0;
+
+    // 1. 載入班級
+    window.onload = () => {
+        fetch(SCRIPT_URL + "?action=getClassList").then(r => r.json()).then(list => {
+            let h = "";
+            list.forEach(c => h += `<button onclick="selClass('${c}')">${c} 班級</button>`);
+            document.getElementById("classList").innerHTML = h;
+        });
+    };
+
+    function selClass(c) {
+        curClass = c; showLayer(2);
+        fetch(`${SCRIPT_URL}?action=getStudents&className=${c}`).then(r => r.json()).then(list => {
+            let h = "";
+            list.forEach(s => h += `<div class="student-item" onclick="toggleS('${s.name}',${s.high},this)">${s.no} ${s.name} (高分:${s.high})</div>`);
+            document.getElementById("studentList").innerHTML = h;
+        });
+    }
+
+    function toggleS(n, h, el) {
+        let i = sel.findIndex(x => x.name === n);
+        if (i > -1) { sel.splice(i, 1); el.classList.remove("selected"); }
+        else if (sel.length < 2) { sel.push({name: n, high: h}); el.classList.add("selected"); }
+        document.getElementById("startBtn").style.display = sel.length === 2 ? 'block' : 'none';
+    }
+
+    // 精確計時邏輯 (分'秒''毫秒)
+    function toLayer3() {
+        showLayer(3);
+        document.getElementById("info").innerText = curClass + "班：" + sel[0].name + " & " + sel[1].name;
+        startTime = Date.now();
+        inv = setInterval(updateTimer, 10);
+    }
+
+    function updateTimer() {
+        if (isPaused) return;
+        let diff = Date.now() - startTime + pausedTime;
+        let m = Math.floor(diff / 60000);
+        let s = Math.floor((diff % 60000) / 1000);
+        let ms = Math.floor((diff % 1000) / 10);
+        document.getElementById("timer").innerText = `${m}'${s.toString().padStart(2, '0')}''${ms.toString().padStart(2, '0')}`;
+    }
+
+    function togglePause() {
+        if (!isPaused) {
+            pausedTime += Date.now() - startTime;
+            isPaused = true;
+        } else {
+            startTime = Date.now();
+            isPaused = false;
+        }
+    }
+
+    function endTest() {
+        clearInterval(inv);
+        let score = prompt("請輸入組數 (0-100):");
+        if (!score || score < 0 || score > 100) return alert("輸入錯誤");
+        
+        let msg = `${curClass}班, ${sel[0].name}和${sel[1].name}, 成績:${score}`;
+        let speech = new SpeechSynthesisUtterance(msg); speech.lang = "zh-TW"; window.speechSynthesis.speak(speech);
+        
+        document.getElementById("resDetail").innerText = msg;
+        showLayer(4);
+        
+        // 儲存至本地歷史紀錄 (LocalStorage)
+        saveLocalHistory(curClass, sel[0].name, sel[1].name, score);
+        // 同步至 Google
+        fetch(`${SCRIPT_URL}?action=save&className=${curClass}&s1=${sel[0].name}&s2=${sel[1].name}&score=${score}`);
+    }
+
+    function saveLocalHistory(c, s1, s2, sc) {
+        let logs = JSON.parse(localStorage.getItem("pe_logs") || "[]");
+        logs.push({ date: new Date().toLocaleDateString(), class: c, n1: s1, n2: s2, score: sc });
+        localStorage.setItem("pe_logs", JSON.stringify(logs));
+    }
+
+    function showHistory() {
+        let logs = JSON.parse(localStorage.getItem("pe_logs") || "[]");
+        let content = "";
+        let grouped = {};
+        logs.reverse().forEach(l => {
+            if (!grouped[l.date]) grouped[l.date] = [];
+            grouped[l.date].push(l);
+        });
+        for (let date in grouped) {
+            content += `<b>📅 ${date}</b><br>`;
+            grouped[date].forEach(item => {
+                content += ` - [${item.class}班] ${item.n1} & ${item.n2}: ${item.score}次<br>`;
+            });
+            content += "<br>";
+        }
+        document.getElementById("historyContent").innerHTML = content || "目前尚無紀錄";
+        document.getElementById("historyModal").style.display = "block";
+    }
+
+    function showLayer(n) { document.querySelectorAll(".layer").forEach(l => l.classList.remove("active")); document.getElementById("layer" + n).classList.add("active"); }
+</script>
+</body>
+</html>
